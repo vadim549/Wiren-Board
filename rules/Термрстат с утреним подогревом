@@ -1,0 +1,57 @@
+// Переменная состояния реле — живёт между запусками правила
+var lastRelayState = null;
+
+defineRule("termo_smart", {
+  when: cron("@every 5s"),
+  then: function() {
+    var boost_start_hour = 4;
+    var boost_end_hour = 8;
+    var boost_offset = 1;
+    var hist = 0.2;
+
+    var value = dev["wb-msw-v4_231/Temperature"];
+    var setpoint = dev["my-virtual-device_газовый котел/range"];
+    var now = new Date();
+    var currentHour = now.getHours();
+
+    // Защита: если данных нет — не трогаем реле и не считаем
+    if (typeof value === "undefined" || typeof setpoint === "undefined") {
+      debug("termo_smart: нет данных, пропуск цикла (value=" + value + ", setpoint=" + setpoint + ")");
+      return;
+    }
+
+    // Буст (утренний подогрев)
+    if (currentHour >= boost_start_hour && currentHour < boost_end_hour) {
+      setpoint += boost_offset;
+      debug("termo_smart: БУСТ АКТИВЕН. Час=" + currentHour + ", setpoint увеличен до " + setpoint + "°C");
+    } else {
+      debug("termo_smart: БУСТ НЕ АКТИВЕН. Час=" + currentHour);
+    }
+
+    // Расчёт нового состояния реле
+    var newRelayState;
+    if (value <= setpoint - hist) {
+      newRelayState = true;
+    } else if (value >= setpoint + hist) {
+      newRelayState = false;
+    } else {
+      // В зоне гистерезиса — сохраняем текущее состояние
+      newRelayState = lastRelayState;
+    }
+
+    // Пишем в лог и включаем/выключаем реле только при реальном изменении
+    if (newRelayState !== lastRelayState) {
+      lastRelayState = newRelayState;
+      if (newRelayState) {
+        log("termo_smart: НАГРЕВ ВКЛЮЧЁН. Ттекущ=" + value + "°C, Тцель=" + setpoint + "°C");
+      } else {
+        log("termo_smart: НАГРЕВ ВЫКЛЮЧЕН. Ттекущ=" + value + "°C, Тцель=" + setpoint + "°C");
+      }
+    }
+
+    // Применяем состояние реле (если lastRelayState уже не null)
+    if (lastRelayState !== null) {
+      dev["wb-mrm2-mini_81/K1"] = lastRelayState;
+    }
+  }
+});
